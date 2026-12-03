@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-04",
+  "observed_at": "2026-12-04T02:12:19+08:00",
+  "projects": [
+    {
+      "repository": "LittleSixNine/FrameMatter",
+      "stars": 9,
+      "forks": 2,
+      "open_issues_and_prs": 0,
+      "published_release_count": 4,
+      "release_asset_downloads": 79,
+      "latest_release": {
+        "tag": "build-4",
+        "published_at": "2026-11-18T11:05:13Z"
+      }
+    },
+    {
+      "repository": "LittleSixNine/PhotoTrail",
+      "stars": 66,
+      "forks": 4,
+      "open_issues_and_prs": 0,
+      "published_release_count": 36,
+      "release_asset_downloads": 194,
+      "latest_release": {
+        "tag": "v0.5.23",
+        "published_at": "2026-12-03T12:55:37Z"
+      }
+    }
+  ]
+}
