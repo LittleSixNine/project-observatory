@@ -1,11 +1,11 @@
-"""隔离 Git 仓库及模拟 API，验证正态随机批次、快照和失败保护。"""
+"""验证校准档位、无三连、日期重试、真实 Git 批次及失败保护。"""
 
+from collections import Counter
 from datetime import datetime, timedelta
 import importlib.util
 import json
 import os
 from pathlib import Path
-from statistics import mean
 import subprocess
 import tempfile
 import unittest
@@ -24,19 +24,48 @@ def release(tag="v1", count=10, prerelease=False, draft=False, published="2026-1
 
 
 class DistributionTests(unittest.TestCase):
-    def test_truncated_normal_distribution(self):
-        start = datetime(2026, 1, 1)
-        samples = [activity.daily_commit_count((start + timedelta(days=index)).date().isoformat())
-                   for index in range(20000)]
-        self.assertEqual(set(samples), {0, 1, 2, 3, 4, 5})
-        self.assertAlmostEqual(mean(samples), 2.5, delta=0.04)
-        for count, expected in enumerate((0.02146, 0.13627, 0.34227, 0.34227, 0.13627, 0.02146)):
-            self.assertAlmostEqual(samples.count(count) / len(samples), expected, delta=0.012)
+    def test_long_term_distribution_and_no_three_equal_days(self):
+        samples = activity.planned_levels(200000)
+        counts = Counter(samples)
+        self.assertEqual(set(counts), {0, 1, 2, 3, 4})
+        for level, expected in enumerate(activity.TARGET_PROBABILITIES):
+            self.assertAlmostEqual(counts[level] / len(samples), expected, delta=0.004)
+        self.assertFalse(any(a == b == c for a, b, c in zip(samples, samples[1:], samples[2:])))
+
+    def test_calibration_against_independent_markov_transition_model(self):
+        weights = activity.calibrated_weights()
+        self.assertAlmostEqual(sum(weights), 1)
+        self.assertTrue(all(weight > 0 for weight in weights))
+        # 独立传播五档×连续一天/两天的 10 个状态，不使用生产代码的稳态公式。
+        state = [0.1] * 10
+        for _ in range(1000):
+            following = [0.0] * 10
+            for level in range(5):
+                for run in range(2):
+                    allowed = [0 if run == 1 and candidate == level else weight
+                               for candidate, weight in enumerate(weights)]
+                    total = sum(allowed)
+                    for candidate, weight in enumerate(allowed):
+                        destination = 2 * candidate + (candidate == level)
+                        following[destination] += state[2 * level + run] * weight / total
+            state = following
+        for level, expected in enumerate(activity.TARGET_PROBABILITIES):
+            self.assertAlmostEqual(sum(state[2 * level:2 * level + 2]), expected, delta=1e-10)
 
     def test_same_date_is_repeatable(self):
-        day = "2026-11-25"
+        day = "2026-12-16"
         expected = activity.daily_commit_count(day)
         self.assertEqual([activity.daily_commit_count(day) for _ in range(10)], [expected] * 10)
+
+    def test_prefix_stability_and_level_mapping(self):
+        levels = activity.planned_levels(100)
+        self.assertEqual(activity.planned_levels(101)[:100], levels)
+        for offset, level in enumerate(levels):
+            day = (activity.SCHEDULE_START + timedelta(days=offset)).isoformat()
+            self.assertEqual(activity.daily_commit_count(day), activity.COMMIT_COUNTS[level])
+        self.assertEqual(activity.COMMIT_COUNTS, (0, 1, 2, 3, 5))
+        with self.assertRaises(ValueError):
+            activity.daily_commit_count((activity.SCHEDULE_START - timedelta(days=1)).isoformat())
 
 
 class CollectionTests(unittest.TestCase):
@@ -155,7 +184,7 @@ class RecordingTests(unittest.TestCase):
         self.assertEqual(self.git("status", "--porcelain"), "")
 
     def test_all_batch_counts_add_projects_without_empty_commits(self):
-        for count in range(1, 6):
+        for count in activity.COMMIT_COUNTS[1:]:
             with self.subTest(count=count):
                 day = 19 + count
                 self.now.now.return_value = datetime(2026, 11, day, 1, 0, tzinfo=activity.ZONE)

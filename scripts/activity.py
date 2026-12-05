@@ -1,11 +1,10 @@
 """采集指定公开项目，每个北京时间日期保存一次真实观测。"""
 
-from datetime import datetime
+from datetime import date, datetime, timedelta
 import json
 import os
 from pathlib import Path
 import random
-from statistics import NormalDist
 import subprocess
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
@@ -18,14 +17,48 @@ PROJECTS = (
     "LittleSixNine/photocut",
 )
 ZONE = ZoneInfo("Asia/Shanghai")
+SCHEDULE_START = date(2026, 12, 6)
+TARGET_PROBABILITIES = (0.30, 0.30, 0.20, 0.10, 0.10)
+COMMIT_COUNTS = (0, 1, 2, 3, 5)
+
+
+def calibrated_weights():
+    weights = list(TARGET_PROBABILITIES)
+    for _ in range(100):
+        # 禁止三连时，两种连续长度状态的稳态占比正比于 w * (1 - w²)。
+        masses = [weight * (1 - weight * weight) for weight in weights]
+        total = sum(masses)
+        actual = [mass / total for mass in masses]
+        if max(abs(value - target) for value, target in zip(actual, TARGET_PROBABILITIES)) < 1e-12:
+            return weights
+        weights = [weight * target / value for weight, target, value in
+                   zip(weights, TARGET_PROBABILITIES, actual)]
+        total = sum(weights)
+        weights = [weight / total for weight in weights]
+    raise RuntimeError("Daily level weight calibration did not converge")
+
+
+def planned_levels(days):
+    weights = calibrated_weights()
+    levels = []
+    for offset in range(days):
+        day = SCHEDULE_START + timedelta(days=offset)
+        allowed = weights.copy()
+        if len(levels) >= 2 and levels[-1] == levels[-2]:
+            allowed[levels[-1]] = 0
+        # 固定起点和每日种子，0 次日期也能重建；不依赖本机状态或历史提交。
+        level = random.Random(f"project-observatory:levels-v1:{day.isoformat()}").choices(
+            range(5), weights=allowed, k=1
+        )[0]
+        levels.append(level)
+    return levels
 
 
 def daily_commit_count(day):
-    normal = NormalDist(mu=2.5, sigma=1)
-    counts = range(0, 6)
-    # 日期固定抽样结果，避免 0 次日期在补偿检查时重新抽成正数。
-    weights = [normal.cdf(count + 0.5) - normal.cdf(count - 0.5) for count in counts]
-    return random.Random(f"project-observatory:{day}").choices(counts, weights=weights, k=1)[0]
+    days = (date.fromisoformat(day) - SCHEDULE_START).days + 1
+    if days < 1:
+        raise ValueError("Date precedes the calibrated schedule start")
+    return COMMIT_COUNTS[planned_levels(days)[-1]]
 
 
 def api(path):
@@ -80,6 +113,7 @@ def main():
         print(f"Already recorded {day}; no API requests or commits needed.")
         return
     count = daily_commit_count(day)
+    print(f"Plan for {day}: level {COMMIT_COUNTS.index(count) + 1}/5, {count} commits.")
     if count == 0:
         print(f"Planned 0 commits for {day}; skip collection and archiving today.")
         return
