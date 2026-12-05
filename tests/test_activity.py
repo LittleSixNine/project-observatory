@@ -29,8 +29,7 @@ class DistributionTests(unittest.TestCase):
         counts = [Counter(), Counter()]
         for offset, level in enumerate(samples):
             day = activity.SCHEDULE_START + timedelta(days=offset)
-            if day.year >= 2027:
-                counts[activity.is_rest_day(day)][level] += 1
+            counts[activity.is_rest_day(day)][level] += 1
         for rest, target in enumerate((activity.WORKDAY_PROBABILITIES, activity.RESTDAY_PROBABILITIES)):
             total = sum(counts[rest].values())
             self.assertEqual(set(counts[rest]), {0, 1, 2, 3, 4})
@@ -40,9 +39,10 @@ class DistributionTests(unittest.TestCase):
                   ', '.join(f'{counts[rest][level] / total:.3%}' for level in range(5)))
         self.assertFalse(any(a == b == c for a, b, c in zip(samples, samples[1:], samples[2:])))
 
-    def test_2026_prefix_is_unchanged(self):
-        self.assertEqual(activity.planned_levels(26),
-                         [1, 1, 2, 0, 2, 4, 0, 0, 1, 3, 2, 0, 1, 0, 4, 1, 1, 0, 1, 0, 2, 1, 3, 0, 1, 0])
+    def test_day_type_policy_is_active_before_2027(self):
+        with patch.object(activity, "calendar_weights", return_value=[[1, 0, 0, 0, 0], [0, 1, 0, 0, 0]]):
+            # 起点为 2026-12-06（周日），下一天为周一，不能再走旧的统一权重。
+            self.assertEqual(activity.planned_levels(2), [1, 0])
 
     def test_official_2027_calendar_and_makeup_workdays(self):
         holidays, makeup = activity.official_calendar_2027()
@@ -60,11 +60,22 @@ class DistributionTests(unittest.TestCase):
         self.assertFalse(activity.is_rest_day(date(2028, 1, 3)))
 
     def test_calendar_calibration_with_independent_transition_model(self):
-        weights = activity.calendar_weights(2027)
-        day_types = [activity.is_rest_day(date(2027, 1, 1) + timedelta(days=i)) for i in range(365)]
+        self.assert_calendar_probabilities(2027)
+
+    def test_weekly_calibration_with_independent_transition_model(self):
+        self.assert_calendar_probabilities(2026)
+
+    def assert_calendar_probabilities(self, year):
+        weights = activity.calendar_weights(year)
+        if year == 2027:
+            day_types = [activity.is_rest_day(date(2027, 1, 1) + timedelta(days=i)) for i in range(365)]
+            cycles = 3
+        else:
+            day_types = [False] * 5 + [True] * 2
+            cycles = 100
         state = [0.1] * 10
         totals = [[0.0] * 5 for _ in range(2)]
-        for cycle in range(3):
+        for cycle in range(cycles):
             for rest in day_types:
                 following = [0.0] * 10
                 for level in range(5):
@@ -76,32 +87,12 @@ class DistributionTests(unittest.TestCase):
                             destination = 2 * candidate + (candidate == level)
                             following[destination] += state[2 * level + run] * weight / total
                 state = following
-                if cycle == 2:
+                if cycle == cycles - 1:
                     for level in range(5):
                         totals[rest][level] += sum(state[2 * level:2 * level + 2])
         for rest, target in enumerate((activity.WORKDAY_PROBABILITIES, activity.RESTDAY_PROBABILITIES)):
             for level, expected in enumerate(target):
                 self.assertAlmostEqual(totals[rest][level] / day_types.count(rest), expected, delta=1e-9)
-
-    def test_calibration_against_independent_markov_transition_model(self):
-        weights = activity.calibrated_weights()
-        self.assertAlmostEqual(sum(weights), 1)
-        self.assertTrue(all(weight > 0 for weight in weights))
-        # 独立传播五档×连续一天/两天的 10 个状态，不使用生产代码的稳态公式。
-        state = [0.1] * 10
-        for _ in range(1000):
-            following = [0.0] * 10
-            for level in range(5):
-                for run in range(2):
-                    allowed = [0 if run == 1 and candidate == level else weight
-                               for candidate, weight in enumerate(weights)]
-                    total = sum(allowed)
-                    for candidate, weight in enumerate(allowed):
-                        destination = 2 * candidate + (candidate == level)
-                        following[destination] += state[2 * level + run] * weight / total
-            state = following
-        for level, expected in enumerate(activity.TARGET_PROBABILITIES):
-            self.assertAlmostEqual(sum(state[2 * level:2 * level + 2]), expected, delta=1e-10)
 
     def test_same_date_is_repeatable(self):
         day = "2026-12-16"

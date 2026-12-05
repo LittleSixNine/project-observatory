@@ -19,26 +19,9 @@ PROJECTS = (
 )
 ZONE = ZoneInfo("Asia/Shanghai")
 SCHEDULE_START = date(2026, 12, 6)
-TARGET_PROBABILITIES = (0.30, 0.30, 0.20, 0.10, 0.10)
 COMMIT_COUNTS = (0, 1, 2, 3, 5)
-WORKDAY_PROBABILITIES = (0.45, 0.35, 0.15, 0.04, 0.01)
-RESTDAY_PROBABILITIES = (0.10, 0.15, 0.25, 0.25, 0.25)
-
-
-def calibrated_weights():
-    weights = list(TARGET_PROBABILITIES)
-    for _ in range(100):
-        # 禁止三连时，两种连续长度状态的稳态占比正比于 w * (1 - w²)。
-        masses = [weight * (1 - weight * weight) for weight in weights]
-        total = sum(masses)
-        actual = [mass / total for mass in masses]
-        if max(abs(value - target) for value, target in zip(actual, TARGET_PROBABILITIES)) < 1e-12:
-            return weights
-        weights = [weight * target / value for weight, target, value in
-                   zip(weights, TARGET_PROBABILITIES, actual)]
-        total = sum(weights)
-        weights = [weight / total for weight in weights]
-    raise RuntimeError("Daily level weight calibration did not converge")
+WORKDAY_PROBABILITIES = (0.60, 0.30, 0.05, 0.03, 0.02)
+RESTDAY_PROBABILITIES = (0.20, 0.30, 0.30, 0.10, 0.10)
 
 
 @cache
@@ -127,11 +110,10 @@ def calibrated_day_type_weights(day_types):
 
 
 def planned_levels(days):
-    weights = calibrated_weights()
     levels = []
     for offset in range(days):
         day = SCHEDULE_START + timedelta(days=offset)
-        allowed = (weights if day.year < 2027 else calendar_weights(day.year)[is_rest_day(day)]).copy()
+        allowed = calendar_weights(day.year)[is_rest_day(day)].copy()
         if len(levels) >= 2 and levels[-1] == levels[-2]:
             allowed[levels[-1]] = 0
         # 固定起点和每日种子，0 次日期也能重建；不依赖本机状态或历史提交。
@@ -202,8 +184,7 @@ def main():
         return
     count = daily_commit_count(day)
     print(f"Plan for {day}: level {COMMIT_COUNTS.index(count) + 1}/5, {count} commits.")
-    if now.year >= 2027:
-        print(f"Calendar day type: {'rest day' if is_rest_day(now.date()) else 'workday'}.")
+    print(f"Calendar day type: {'rest day' if is_rest_day(now.date()) else 'workday'}.")
     if now.year >= 2028:
         print("Official holiday calendar unavailable for this year; using ordinary weekdays/weekends.")
     if count == 0:
