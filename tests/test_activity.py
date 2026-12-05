@@ -1,7 +1,7 @@
 """验证校准档位、无三连、日期重试、真实 Git 批次及失败保护。"""
 
 from collections import Counter
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 import importlib.util
 import json
 import os
@@ -26,11 +26,62 @@ def release(tag="v1", count=10, prerelease=False, draft=False, published="2026-1
 class DistributionTests(unittest.TestCase):
     def test_long_term_distribution_and_no_three_equal_days(self):
         samples = activity.planned_levels(200000)
-        counts = Counter(samples)
-        self.assertEqual(set(counts), {0, 1, 2, 3, 4})
-        for level, expected in enumerate(activity.TARGET_PROBABILITIES):
-            self.assertAlmostEqual(counts[level] / len(samples), expected, delta=0.004)
+        counts = [Counter(), Counter()]
+        for offset, level in enumerate(samples):
+            day = activity.SCHEDULE_START + timedelta(days=offset)
+            if day.year >= 2027:
+                counts[activity.is_rest_day(day)][level] += 1
+        for rest, target in enumerate((activity.WORKDAY_PROBABILITIES, activity.RESTDAY_PROBABILITIES)):
+            total = sum(counts[rest].values())
+            self.assertEqual(set(counts[rest]), {0, 1, 2, 3, 4})
+            for level, expected in enumerate(target):
+                self.assertAlmostEqual(counts[rest][level] / total, expected, delta=0.005)
+            print(('rest days' if rest else 'workdays') + ': ' +
+                  ', '.join(f'{counts[rest][level] / total:.3%}' for level in range(5)))
         self.assertFalse(any(a == b == c for a, b, c in zip(samples, samples[1:], samples[2:])))
+
+    def test_2026_prefix_is_unchanged(self):
+        self.assertEqual(activity.planned_levels(26),
+                         [1, 1, 2, 0, 2, 4, 0, 0, 1, 3, 2, 0, 1, 0, 4, 1, 1, 0, 1, 0, 2, 1, 3, 0, 1, 0])
+
+    def test_official_2027_calendar_and_makeup_workdays(self):
+        holidays, makeup = activity.official_calendar_2027()
+        self.assertEqual(len(holidays), 29)
+        self.assertEqual(len(makeup), 5)
+        for day in makeup:
+            self.assertFalse(activity.is_rest_day(day))
+        for day in holidays:
+            self.assertTrue(activity.is_rest_day(day))
+        days = [date(2027, 1, 1) + timedelta(days=offset) for offset in range(365)]
+        self.assertEqual(sum(map(activity.is_rest_day, days)), 117)
+        self.assertFalse(activity.is_rest_day(date(2027, 1, 4)))
+        self.assertTrue(activity.is_rest_day(date(2027, 1, 9)))
+        self.assertTrue(activity.is_rest_day(date(2028, 1, 1)))
+        self.assertFalse(activity.is_rest_day(date(2028, 1, 3)))
+
+    def test_calendar_calibration_with_independent_transition_model(self):
+        weights = activity.calendar_weights(2027)
+        day_types = [activity.is_rest_day(date(2027, 1, 1) + timedelta(days=i)) for i in range(365)]
+        state = [0.1] * 10
+        totals = [[0.0] * 5 for _ in range(2)]
+        for cycle in range(3):
+            for rest in day_types:
+                following = [0.0] * 10
+                for level in range(5):
+                    for run in range(2):
+                        allowed = [0 if run == 1 and candidate == level else weight
+                                   for candidate, weight in enumerate(weights[rest])]
+                        total = sum(allowed)
+                        for candidate, weight in enumerate(allowed):
+                            destination = 2 * candidate + (candidate == level)
+                            following[destination] += state[2 * level + run] * weight / total
+                state = following
+                if cycle == 2:
+                    for level in range(5):
+                        totals[rest][level] += sum(state[2 * level:2 * level + 2])
+        for rest, target in enumerate((activity.WORKDAY_PROBABILITIES, activity.RESTDAY_PROBABILITIES)):
+            for level, expected in enumerate(target):
+                self.assertAlmostEqual(totals[rest][level] / day_types.count(rest), expected, delta=1e-9)
 
     def test_calibration_against_independent_markov_transition_model(self):
         weights = activity.calibrated_weights()
