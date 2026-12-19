@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-20",
+  "observed_at": "2026-12-20T01:15:03+08:00",
+  "projects": [
+    {
+      "repository": "LittleSixNine/FrameMatter",
+      "stars": 9,
+      "forks": 2,
+      "open_issues_and_prs": 0,
+      "published_release_count": 5,
+      "release_asset_downloads": 110,
+      "latest_release": {
+        "tag": "windows-v0.1.1",
+        "published_at": "2026-12-18T16:53:28Z"
+      }
+    }
+  ]
+}
