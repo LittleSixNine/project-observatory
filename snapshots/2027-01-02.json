@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "date": "2027-01-02",
+  "observed_at": "2027-01-02T04:20:34+08:00",
+  "projects": [
+    {
+      "repository": "LittleSixNine/FrameMatter",
+      "stars": 9,
+      "forks": 1,
+      "open_issues_and_prs": 0,
+      "published_release_count": 9,
+      "release_asset_downloads": 190,
+      "latest_release": {
+        "tag": "build-7",
+        "published_at": "2026-12-27T08:08:08Z"
+      }
+    }
+  ]
+}
